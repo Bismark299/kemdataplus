@@ -35,3 +35,31 @@ mtime_ms = 1791561631257
 storage_uri = "gcs://replit-rams-assets-riker/rams/assets/repl:348b80b5-3718-405c-9777-744d35985801/d466f8a3-79cd-41fd-ade5-9de55cbdd5de/01980e85-c089-4e35-937f-8ff740b0818b"
 storage_version_token = "1791561653291277"
 content_type = "text/csv"
+
+[[outputs]]
+id = "sr_AbA6iHeCyA2buyWx44"
+uri = "file://generated-artifacts/cancelled-mtn-orders-from-june-2026.xlsx"
+type = "table"
+title = "Cancelled MTN orders from June 2026"
+description = "5,239 cancelled orders across all agents and stores, with dates, recipient numbers, bundles, amounts and a separate unique-numbers sheet. Phone numbers retain leading zeros."
+logical_id = "6f037194-2954-4170-8f26-94f37b8e5f0a"
+content_hash = "sha256:86196bbd0a1a911ff84640d8f9b5c180b4bee2598bc63c0df095b1a0e94fc0f0"
+size = 2106155
+mtime_ms = 1793496307646
+storage_uri = "gcs://replit-rams-assets-riker/rams/assets/repl:348b80b5-3718-405c-9777-744d35985801/6f037194-2954-4170-8f26-94f37b8e5f0a/1539e9ab-f964-4820-8aee-5d06f7ee414c"
+storage_version_token = "1793496312462059"
+content_type = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+
+[[outputs]]
+id = "uIBie0TE3K1ysBoChoVUU"
+uri = "file://generated-artifacts/cancelled-mtn-unique-numbers-from-june-2026.txt"
+type = "text"
+title = "Cancelled MTN orders — unique phone numbers"
+description = "2,944 unique recipient numbers, one per line, without spaces."
+logical_id = "08767bc6-0d92-44c7-8995-517da4c5d6ec"
+content_hash = "sha256:82dd2788c92c284decf38194fd99f9ed97a3e343be5bf43784d89f5b07e674d6"
+size = 32384
+mtime_ms = 1793496307646
+storage_uri = "gcs://replit-rams-assets-riker/rams/assets/repl:348b80b5-3718-405c-9777-744d35985801/08767bc6-0d92-44c7-8995-517da4c5d6ec/5e25bc1e-5cd4-4f68-9098-fef08d3b0691"
+storage_version_token = "1793496313007061"
+content_type = "text/plain"

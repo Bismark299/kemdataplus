@@ -12,6 +12,7 @@ server/settings.json
 settings.json
 
 # Build outputs
+/generated-artifacts/
 dist/
 build/
 
