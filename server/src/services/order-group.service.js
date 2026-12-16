@@ -65,8 +65,26 @@ const orderGroupService = {
   },
 
   /**
+   * Parse and validate an order item quantity.
+   * Returns a positive safe integer (>= 1), or null if invalid.
+   */
+  parsePositiveOrderQuantity(value) {
+    if (value === undefined || value === null) return 1;
+    if (typeof value === 'number') {
+      return Number.isSafeInteger(value) && value >= 1 ? value : null;
+    }
+    if (typeof value === 'string') {
+      const trimmed = value.trim();
+      if (!/^[1-9]\d*$/.test(trimmed)) return null;
+      const parsed = Number(trimmed);
+      return Number.isSafeInteger(parsed) && parsed >= 1 ? parsed : null;
+    }
+    return null;
+  },
+
+  /**
    * ============================================================
-   * CREATE ORDER (SINGLE OR BATCH)
+   * CREATE ORDER GROUP (Single or Bulk)
    * ============================================================
    * 
    * This is the main entry point for creating orders.
@@ -88,6 +106,17 @@ const orderGroupService = {
     if (!userId) throw new Error('userId is required');
     if (!items || !Array.isArray(items) || items.length === 0) {
       throw new Error('At least one order item is required');
+    }
+    for (let i = 0; i < items.length; i++) {
+      const item = items[i];
+      if (!item || typeof item !== 'object') {
+        throw new Error('INVALID_QUANTITY:Order item must be an object');
+      }
+      if (!item.bundleId) throw new Error('bundleId is required for each item');
+      if (!item.recipientPhone) throw new Error('recipientPhone is required for each item');
+      if (this.parsePositiveOrderQuantity(item.quantity) === null) {
+        throw new Error(`INVALID_QUANTITY:Item ${i + 1}: quantity must be a positive integer`);
+      }
     }
     if (!idempotencyKey) {
       // Generate one if not provided (but client should always provide)
@@ -200,8 +229,17 @@ const orderGroupService = {
       const rolePrice = bundle.prices.find(p => p.role === user.role);
 
       const unitPrice = rolePrice?.price || bundle.basePrice;
-      const quantity = item.quantity || 1;
+      const quantity = this.parsePositiveOrderQuantity(item.quantity);
+      if (quantity === null) {
+        throw new Error('INVALID_QUANTITY:Quantity must be a positive integer');
+      }
+      if (!Number.isFinite(unitPrice) || unitPrice <= 0) {
+        throw new Error('INVALID_ORDER_AMOUNT:Bundle price must be greater than zero');
+      }
       const itemTotal = Number((unitPrice * quantity).toFixed(2));
+      if (!Number.isFinite(itemTotal) || itemTotal <= 0) {
+        throw new Error('INVALID_ORDER_AMOUNT:Item total must be greater than zero');
+      }
 
       validatedItems.push({
         bundleId: bundle.id,
@@ -220,6 +258,9 @@ const orderGroupService = {
 
     // Round final grandTotal to avoid floating point accumulation
     grandTotal = Number(grandTotal.toFixed(2));
+    if (!Number.isFinite(grandTotal) || grandTotal <= 0) {
+      throw new Error('INVALID_ORDER_AMOUNT:Order total must be greater than zero');
+    }
 
     console.log(`[OrderGroup] Validated ${validatedItems.length} items, Total: ${grandTotal}`);
 
@@ -313,6 +354,9 @@ const orderGroupService = {
       // floating point precision producing infinitesimally negative balances
       // which violate the wallet_balance_non_negative DB constraint.
       const deductAmount = Math.round(grandTotal * 100) / 100;
+      if (!Number.isFinite(deductAmount) || deductAmount <= 0) {
+        throw new Error('INVALID_ORDER_AMOUNT:Wallet deduction must be greater than zero');
+      }
       await tx.$executeRaw`UPDATE "wallets" SET balance = GREATEST(0, ROUND((balance - ${deductAmount})::numeric, 10)), "updatedAt" = NOW() WHERE "userId" = ${userId}`;
 
       // 4f. Create wallet transaction

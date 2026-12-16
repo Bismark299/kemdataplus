@@ -193,13 +193,21 @@ const orderController = {
     try {
       // ONLY accept bundle_id and phone_number from frontend
       // ANY price field is IGNORED
-      const { bundleId, recipientPhone, quantity = 1 } = req.body;
+      const { bundleId, recipientPhone, quantity: rawQuantity = 1 } = req.body;
       const userRole = req.user.role;
       const userId = req.user.id;
       const tenantId = req.user.tenantId || req.tenantId; // Multi-tenant support
 
       if (!bundleId || !recipientPhone) {
         return res.status(400).json({ error: 'bundleId and recipientPhone are required' });
+      }
+
+      const quantity = typeof rawQuantity === 'number'
+        ? (Number.isSafeInteger(rawQuantity) && rawQuantity >= 1 ? rawQuantity : null)
+        : (typeof rawQuantity === 'string' && /^[1-9]\d*$/.test(rawQuantity.trim()) && Number.isSafeInteger(Number(rawQuantity.trim())) ? Number(rawQuantity.trim()) : null);
+
+      if (quantity === null) {
+        return res.status(400).json({ error: 'Quantity must be a positive integer', code: 'INVALID_QUANTITY' });
       }
 
       // Get bundle with role-based prices from DATABASE
@@ -246,7 +254,13 @@ const orderController = {
       }
 
       // Use SERVER price ONLY - never trust frontend
+      if (!Number.isFinite(unitPrice) || unitPrice <= 0) {
+        return res.status(400).json({ error: 'Invalid bundle price', code: 'INVALID_ORDER_AMOUNT' });
+      }
       const totalPrice = Number((unitPrice * quantity).toFixed(2));
+      if (!Number.isFinite(totalPrice) || totalPrice <= 0) {
+        return res.status(400).json({ error: 'Order total must be greater than zero', code: 'INVALID_ORDER_AMOUNT' });
+      }
       const totalCost = Number((baseCost * quantity).toFixed(2));
       const orderReference = `ORD-${uuidv4().slice(0, 8).toUpperCase()}`;
 

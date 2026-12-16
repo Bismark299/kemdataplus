@@ -59,6 +59,12 @@ router.post('/', authenticate, async (req, res, next) => {
     // Validate each item
     for (let i = 0; i < items.length; i++) {
       const item = items[i];
+      if (!item || typeof item !== 'object') {
+        return res.status(400).json({
+          error: `Item ${i + 1}: must be an object`,
+          code: 'INVALID_ITEM'
+        });
+      }
       if (!item.bundleId) {
         return res.status(400).json({
           error: `Item ${i + 1}: bundleId is required`,
@@ -69,6 +75,12 @@ router.post('/', authenticate, async (req, res, next) => {
         return res.status(400).json({
           error: `Item ${i + 1}: recipientPhone is required`,
           code: 'INVALID_ITEM'
+        });
+      }
+      if (orderGroupService.parsePositiveOrderQuantity(item.quantity) === null) {
+        return res.status(400).json({
+          error: `Item ${i + 1}: quantity must be a positive integer`,
+          code: 'INVALID_QUANTITY'
         });
       }
     }
@@ -166,6 +178,20 @@ router.post('/', authenticate, async (req, res, next) => {
       return res.status(403).json({
         error: 'Your wallet is frozen. Please contact support.',
         code: 'WALLET_FROZEN'
+      });
+    }
+
+    if (error.message.startsWith('INVALID_QUANTITY:')) {
+      return res.status(400).json({
+        error: error.message.slice('INVALID_QUANTITY:'.length),
+        code: 'INVALID_QUANTITY'
+      });
+    }
+
+    if (error.message.startsWith('INVALID_ORDER_AMOUNT:')) {
+      return res.status(400).json({
+        error: error.message.slice('INVALID_ORDER_AMOUNT:'.length),
+        code: 'INVALID_ORDER_AMOUNT'
       });
     }
 
