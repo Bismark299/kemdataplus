@@ -253,3 +253,87 @@ test('paystack verify blocks another user from verifying someone else pending KD
     paystackService.verifyPayment = originalVerify;
   }
 });
+
+test('storefrontService.updateStore strips non-allowlisted internal fields', async () => {
+  const storefrontService = require('../src/services/storefront.service');
+  const originalFind = prisma.storefront.findUnique;
+  const originalUpdate = prisma.storefront.update;
+  const originalAudit = prisma.auditLog.create;
+  let capturedData = null;
+
+  prisma.storefront.findUnique = async () => ({ id: 'store-1', ownerId: 'user-1', name: 'Old' });
+  prisma.storefront.update = async ({ data }) => {
+    capturedData = data;
+    return { id: 'store-1', ...data };
+  };
+  prisma.auditLog.create = async () => ({});
+
+  try {
+    await storefrontService.updateStore('store-1', 'user-1', {
+      name: 'New Store',
+      totalOrders: 999999,
+      totalRevenue: 999999,
+      viewCount: 50000,
+      paystackEnabled: false,
+      status: 'ACTIVE',
+      suspendedReason: null
+    });
+    assert.deepEqual(capturedData, { name: 'New Store' });
+  } finally {
+    prisma.storefront.findUnique = originalFind;
+    prisma.storefront.update = originalUpdate;
+    prisma.auditLog.create = originalAudit;
+  }
+});
+
+test('pricing and paystack initialize reject NaN, Infinity, and non-positive values', async () => {
+  const storefrontRouter = require('../src/routes/storefront.routes');
+  const storefrontPriceHandler = getRouteHandler(storefrontRouter, 'put', '/:id/prices/:bundleId');
+  const tenantPriceHandler = getRouteHandler(tenantRouter, 'put', '/:id/prices');
+  const paystackInitHandler = getRouteHandler(paystackRouter, 'post', '/initialize');
+
+  for (const bad of [NaN, Infinity, -Infinity, -5, 0, 'abc']) {
+    const r1 = makeRes();
+    await storefrontPriceHandler(
+      { params: { id: 's1', bundleId: 'b1' }, user: { id: 'u1' }, body: { sellingPrice: bad } },
+      r1,
+      (err) => { throw err; }
+    );
+    assert.equal(r1.statusCode, 400);
+
+    const r2 = makeRes();
+    await tenantPriceHandler(
+      { params: { id: 't1' }, user: { id: 'u1', role: 'ADMIN' }, body: { bundleId: 'b1', role: 'AGENT', price: bad } },
+      r2,
+      (err) => { throw err; }
+    );
+    assert.equal(r2.statusCode, 400);
+
+    const r3 = makeRes();
+    await paystackInitHandler(
+      { user: { id: 'u1', email: 'u@example.com' }, body: { amount: bad }, headers: {}, protocol: 'https', get: () => 'example.com' },
+      r3,
+      (err) => { throw err; }
+    );
+    assert.equal(r3.statusCode, 400);
+  }
+});
+
+test('paystack verifyWebhookSignature rejects missing, wrong-length, and mismatched signatures', () => {
+  const crypto = require('crypto');
+  const prevKey = process.env.PAYSTACK_SECRET_KEY;
+  process.env.PAYSTACK_SECRET_KEY = 'sk_test_unit_secret_only';
+  try {
+    const payload = JSON.stringify({ event: 'charge.success' });
+    const validSig = crypto.createHmac('sha512', process.env.PAYSTACK_SECRET_KEY).update(payload).digest('hex');
+    assert.equal(paystackService.verifyWebhookSignature(payload, validSig), true);
+    assert.equal(paystackService.verifyWebhookSignature(payload, ''), false);
+    assert.equal(paystackService.verifyWebhookSignature(payload, null), false);
+    assert.equal(paystackService.verifyWebhookSignature(payload, 'short'), false);
+    assert.equal(paystackService.verifyWebhookSignature(payload, '0'.repeat(validSig.length)), false);
+  } finally {
+    if (prevKey === undefined) delete process.env.PAYSTACK_SECRET_KEY;
+    else process.env.PAYSTACK_SECRET_KEY = prevKey;
+  }
+});
+

@@ -166,22 +166,26 @@ const paystackService = {
   verifyWebhookSignature(body, signature) {
     const config = getPaystackConfig();
     
-    // Debug logging - remove after fixing
-    // Validate secret key exists (never log key values)
+    // Validate secret key and signature exist (never log key or HMAC values)
     if (!config.secretKey) {
       console.error('[Paystack] Cannot verify signature - secret key not configured');
       return false;
     }
-    console.log(`[Paystack] Signature received: ${signature?.substring(0, 20)}...`);
+    if (typeof signature !== 'string' || signature.length === 0) {
+      return false;
+    }
     
     const hash = crypto
       .createHmac('sha512', config.secretKey)
       .update(body)
       .digest('hex');
     
-    console.log(`[Paystack] Computed hash: ${hash.substring(0, 20)}...`);
-    
-    return hash === signature;
+    const hashBuf = Buffer.from(hash, 'utf8');
+    const sigBuf = Buffer.from(signature, 'utf8');
+    if (hashBuf.length !== sigBuf.length) {
+      return false;
+    }
+    return crypto.timingSafeEqual(hashBuf, sigBuf);
   },
 
   /**

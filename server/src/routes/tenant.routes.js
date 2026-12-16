@@ -279,8 +279,13 @@ router.put('/:id/prices', authenticate, authorize('ADMIN', 'PARTNER', 'SUPER_DEA
   try {
     const { bundleId, role, price } = req.body;
 
-    if (!bundleId || !role || price === undefined) {
+    if (!bundleId || !role || price === undefined || price === null) {
       return res.status(400).json({ error: 'bundleId, role, and price are required' });
+    }
+
+    const parsedPrice = typeof price === 'number' ? price : Number(price);
+    if (!Number.isFinite(parsedPrice) || parsedPrice <= 0) {
+      return res.status(400).json({ error: 'Valid positive price is required' });
     }
 
     // Check permission
@@ -295,7 +300,7 @@ router.put('/:id/prices', authenticate, authorize('ADMIN', 'PARTNER', 'SUPER_DEA
       req.params.id,
       bundleId,
       role,
-      parseFloat(price),
+      Math.round(parsedPrice * 100) / 100,
       req.user.id
     );
 

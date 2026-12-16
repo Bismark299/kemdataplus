@@ -243,15 +243,34 @@ const storefrontService = {
       throw new Error('Not authorized to update this storefront');
     }
 
-    // Prevent slug change after creation (URL stability)
-    delete updates.slug;
-    delete updates.ownerId;
-    delete updates.tenantId;
-    delete updates.status;
+    const ALLOWED_STORE_UPDATE_FIELDS = [
+      'name',
+      'description',
+      'logoUrl',
+      'bannerUrl',
+      'primaryColor',
+      'accentColor',
+      'contactPhone',
+      'contactEmail',
+      'contactWhatsapp',
+      'momoNumber',
+      'momoName',
+      'isPublic',
+      'showOwnerInfo',
+      'allowDirectContact'
+    ];
+    const safeUpdates = {};
+    if (updates && typeof updates === 'object') {
+      for (const field of ALLOWED_STORE_UPDATE_FIELDS) {
+        if (Object.prototype.hasOwnProperty.call(updates, field) && updates[field] !== undefined) {
+          safeUpdates[field] = updates[field];
+        }
+      }
+    }
 
     const updated = await prisma.storefront.update({
       where: { id: storefrontId },
-      data: updates
+      data: safeUpdates
     });
 
     await prisma.auditLog.create({
@@ -261,7 +280,7 @@ const storefrontService = {
         entityType: 'Storefront',
         entityId: storefrontId,
         oldValues: storefront,
-        newValues: updates
+        newValues: safeUpdates
       }
     });
 
@@ -497,6 +516,10 @@ const storefrontService = {
    * Set custom selling price for a bundle in owner's store
    */
   async setProductPrice(storefrontId, userId, bundleId, sellingPrice) {
+    if (typeof sellingPrice !== 'number' || !Number.isFinite(sellingPrice) || sellingPrice <= 0) {
+      throw new Error('Valid selling price is required');
+    }
+
     const storefront = await prisma.storefront.findFirst({
       where: { id: storefrontId, ownerId: userId },
       include: { owner: true }

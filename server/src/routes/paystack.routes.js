@@ -49,24 +49,25 @@ router.post('/initialize', authenticate, async (req, res, next) => {
     const { amount } = req.body;
     const userId = req.user.id;
     const email = req.user.email;
+    const parsedAmount = typeof amount === 'number' ? amount : Number(amount);
     
-    if (!amount || amount <= 0) {
+    if (!Number.isFinite(parsedAmount) || parsedAmount <= 0) {
       return res.status(400).json({ error: 'Valid amount is required' });
     }
     
     // Minimum amount check (5 GHS)
-    if (amount < 5) {
+    if (parsedAmount < 5) {
       return res.status(400).json({ error: 'Minimum deposit is 5 GHS' });
     }
     
     // Maximum amount check (e.g., 10,000 GHS)
-    if (amount > 10000) {
+    if (parsedAmount > 10000) {
       return res.status(400).json({ error: 'Maximum deposit is 10,000 GHS' });
     }
     
     // Calculate processing fee (2%) - charged to customer
     const PROCESSING_FEE_RATE = 0.02; // 2%
-    const subtotal = parseFloat(amount);
+    const subtotal = Math.round(parsedAmount * 100) / 100;
     const processingFee = Math.round(subtotal * PROCESSING_FEE_RATE * 100) / 100;
     const totalAmount = subtotal + processingFee;
     

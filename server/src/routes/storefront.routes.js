@@ -355,8 +355,9 @@ router.get('/store/:slug/orders', async (req, res, next) => {
 router.put('/:id/prices/:bundleId', authenticate, async (req, res, next) => {
   try {
     const { sellingPrice } = req.body;
+    const parsedPrice = typeof sellingPrice === 'number' ? sellingPrice : Number(sellingPrice);
     
-    if (!sellingPrice || sellingPrice <= 0) {
+    if (!Number.isFinite(parsedPrice) || parsedPrice <= 0) {
       return res.status(400).json({ error: 'Valid selling price is required' });
     }
 
@@ -364,7 +365,7 @@ router.put('/:id/prices/:bundleId', authenticate, async (req, res, next) => {
       req.params.id,
       req.user.id,
       req.params.bundleId,
-      parseFloat(sellingPrice)
+      Math.round(parsedPrice * 100) / 100
     );
 
     res.json(product);

@@ -20,10 +20,21 @@
 
 const express = require('express');
 const router = express.Router();
+const rateLimit = require('express-rate-limit');
 const { authenticate, authorize } = require('../middleware/auth');
 const orderGroupService = require('../services/order-group.service');
 const walletService = require('../services/wallet.service');
 const prisma = require('../lib/prisma');
+
+// Rate limiter for grouped order creation (prevents rapid automated order spam)
+const orderGroupCreationLimiter = rateLimit({
+  windowMs: 60 * 1000, // 1 minute
+  max: 20, // 20 order-group requests per minute per user
+  message: { error: 'Too many orders created. Please wait a moment before trying again.', code: 'RATE_LIMITED' },
+  standardHeaders: true,
+  legacyHeaders: false,
+  keyGenerator: (req) => req.user?.id || req.ip
+});
 
 // ============================================================
 // CLIENT ROUTES
@@ -42,7 +53,7 @@ const prisma = require('../lib/prisma');
  *   idempotencyKey: "unique-key-from-client" (optional but recommended)
  * }
  */
-router.post('/', authenticate, async (req, res, next) => {
+router.post('/', authenticate, orderGroupCreationLimiter, async (req, res, next) => {
   try {
     const { items, idempotencyKey } = req.body;
     const userId = req.user.id;
