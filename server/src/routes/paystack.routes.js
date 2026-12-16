@@ -106,62 +106,58 @@ router.get('/verify/:reference', authenticate, async (req, res, next) => {
     if (!reference) {
       return res.status(400).json({ error: 'Reference is required' });
     }
+
+    const pendingPayment = await prisma.pendingPayment.findUnique({
+      where: { reference }
+    });
+
+    if (pendingPayment && pendingPayment.userId !== req.user.id && req.user.role !== 'ADMIN') {
+      return res.status(403).json({ error: 'Access denied' });
+    }
     
     const result = await paystackService.verifyPayment(reference);
     
     console.log(`[Paystack] Verify result for ${reference}:`, JSON.stringify(result));
     console.log(`[Paystack] Current user ID: ${req.user.id}, Metadata userId: ${result.metadata?.userId}`);
+
+    const verifiedOwnerId = pendingPayment?.userId || result.metadata?.userId || null;
+    if (!verifiedOwnerId || (verifiedOwnerId !== req.user.id && req.user.role !== 'ADMIN')) {
+      console.log(`[Paystack] Ownership mismatch for ${reference} - blocking verify. Owner: ${verifiedOwnerId}, Caller: ${req.user.id}`);
+      return res.status(403).json({ error: 'Access denied' });
+    }
     
     // If payment is successful, credit wallet (handles idempotency internally)
     if (result.success) {
-      // Allow crediting if userId matches OR if reference starts with KDP_ (agent topup)
-      const isAgentTopup = reference.startsWith('KDP_');
-      const userMatches = result.metadata?.userId === req.user.id;
+      console.log(`[Paystack] Manual verification for ${reference}: ${result.status}`);
       
-      if (userMatches || isAgentTopup) {
-        console.log(`[Paystack] Manual verification for ${reference}: ${result.status}`);
-        
-        // Get the subtotal (credit amount) from metadata, or look up from PendingPayment
-        let creditAmount = result.metadata?.amountGHS;
-        
-        if (!creditAmount) {
-          // Try to get from pending payment record
-          const pendingPayment = await prisma.pendingPayment.findUnique({
-            where: { reference }
-          });
-          creditAmount = pendingPayment?.amount || result.amount;
-          console.log(`[Paystack] Got credit amount from PendingPayment: ${creditAmount}`);
+      // Get the subtotal (credit amount) from metadata, or look up from PendingPayment
+      const creditAmount = result.metadata?.amountGHS || pendingPayment?.amount || result.amount;
+      
+      const effectiveMetadata = {
+        userId: verifiedOwnerId,
+        type: result.metadata?.type || 'wallet_topup',
+        amountGHS: creditAmount,  // The amount to credit (subtotal)
+        totalPaidGHS: result.amount  // What customer actually paid
+      };
+      
+      console.log(`[Paystack] Effective metadata:`, JSON.stringify(effectiveMetadata));
+      
+      // Process like a webhook to credit wallet
+      const webhookResult = await paystackService.processWebhook({
+        event: 'charge.success',
+        data: {
+          reference,
+          amount: result.amount * 100, // Convert back to pesewas
+          metadata: effectiveMetadata,
+          paid_at: result.paidAt,
+          channel: result.channel
         }
-        
-        // For agent topups without matching metadata, use current user
-        const effectiveMetadata = {
-          userId: result.metadata?.userId || req.user.id,
-          type: result.metadata?.type || 'wallet_topup',
-          amountGHS: creditAmount,  // The amount to credit (subtotal)
-          totalPaidGHS: result.amount  // What customer actually paid
-        };
-        
-        console.log(`[Paystack] Effective metadata:`, JSON.stringify(effectiveMetadata));
-        
-        // Process like a webhook to credit wallet
-        const webhookResult = await paystackService.processWebhook({
-          event: 'charge.success',
-          data: {
-            reference,
-            amount: result.amount * 100, // Convert back to pesewas
-            metadata: effectiveMetadata,
-            paid_at: result.paidAt,
-            channel: result.channel
-          }
-        });
-        
-        if (webhookResult.processed) {
-          console.log(`[Paystack] ✅ Wallet credited via manual verification: ${effectiveMetadata.amountGHS} GHS`);
-        } else {
-          console.log(`[Paystack] Wallet not credited: ${webhookResult.reason}`);
-        }
+      });
+      
+      if (webhookResult.processed) {
+        console.log(`[Paystack] ✅ Wallet credited via manual verification: ${effectiveMetadata.amountGHS} GHS`);
       } else {
-        console.log(`[Paystack] User mismatch - not crediting. Expected: ${result.metadata?.userId}, Got: ${req.user.id}`);
+        console.log(`[Paystack] Wallet not credited: ${webhookResult.reason}`);
       }
     }
     

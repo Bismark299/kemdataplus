@@ -1552,22 +1552,32 @@ const orderGroupService = {
       throw new Error('Cannot cancel order - some items have already been processed');
     }
 
-    // Refund and cancel in transaction
+    // Atomically claim all PENDING items and cancel group in one transaction
     await prisma.$transaction(async (tx) => {
-      // Cancel all items
-      await tx.orderItem.updateMany({
-        where: { orderGroupId: orderGroup.id },
+      const updatedItems = await tx.orderItem.updateMany({
+        where: { orderGroupId: orderGroup.id, status: 'PENDING' },
         data: { status: 'CANCELLED' }
       });
 
-      // Update group status
-      await tx.orderGroup.update({
-        where: { id: orderGroup.id },
+      if (updatedItems.count !== orderGroup.items.length) {
+        throw new Error('Cannot cancel order - some items have already been processed');
+      }
+
+      const updatedGroup = await tx.orderGroup.updateMany({
+        where: {
+          id: orderGroup.id,
+          userId,
+          status: { notIn: ['CANCELLED', 'COMPLETED', 'FAILED'] }
+        },
         data: { 
           summaryStatus: 'CANCELLED',
           status: 'CANCELLED'
         }
       });
+
+      if (updatedGroup.count === 0) {
+        throw new Error('Cannot cancel order - order status has already changed');
+      }
 
       // Audit log
       await tx.auditLog.create({
@@ -1585,7 +1595,7 @@ const orderGroupService = {
     });
 
     // Refund wallet via walletService (writes to walletLedger, idempotent, always COMPLETED)
-    if (orderGroup.walletDeducted) {
+    if (orderGroup.walletDeducted && Number.isFinite(orderGroup.totalAmount) && orderGroup.totalAmount > 0) {
       try {
         await walletService.creditWallet(
           userId,

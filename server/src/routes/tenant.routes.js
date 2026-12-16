@@ -217,12 +217,20 @@ router.post('/:id/activate', authenticate, authorize('ADMIN'), async (req, res, 
   }
 });
 
+function canAccessTenant(user, tenantId) {
+  return Boolean(user && (user.role === 'ADMIN' || (user.tenantId && user.tenantId === tenantId)));
+}
+
 /**
  * GET /api/tenants/:id/hierarchy
  * Get tenant hierarchy (ancestors and descendants)
  */
 router.get('/:id/hierarchy', authenticate, async (req, res, next) => {
   try {
+    if (!canAccessTenant(req.user, req.params.id)) {
+      return res.status(403).json({ error: 'Access denied' });
+    }
+
     const [ancestors, descendants] = await Promise.all([
       tenantService.getTenantAncestors(req.params.id),
       tenantService.getTenantDescendants(req.params.id)
@@ -240,6 +248,10 @@ router.get('/:id/hierarchy', authenticate, async (req, res, next) => {
  */
 router.get('/:id/prices', authenticate, async (req, res, next) => {
   try {
+    if (!canAccessTenant(req.user, req.params.id)) {
+      return res.status(403).json({ error: 'Access denied' });
+    }
+
     const bundles = await prisma.bundle.findMany({
       where: { isActive: true },
       include: {
@@ -302,6 +314,10 @@ router.put('/:id/prices', authenticate, authorize('ADMIN', 'PARTNER', 'SUPER_DEA
  */
 router.get('/:id/stats', authenticate, async (req, res, next) => {
   try {
+    if (!canAccessTenant(req.user, req.params.id)) {
+      return res.status(403).json({ error: 'Access denied' });
+    }
+
     const stats = await tenantService.getTenantStats(req.params.id);
     res.json(stats);
   } catch (error) {

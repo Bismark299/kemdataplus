@@ -503,32 +503,49 @@ const orderController = {
         where: { userId: req.user.id }
       });
 
-      // Refund and cancel order - updates both status and paymentStatus
-      await prisma.$transaction([
-        prisma.order.update({
-          where: { id: order.id },
-          data: { 
+      // Atomically claim PENDING status before refunding to prevent concurrent double-refunds
+      const cancelled = await prisma.$transaction(async (tx) => {
+        const claimed = await tx.order.updateMany({
+          where: {
+            id: order.id,
+            userId: req.user.id,
+            status: 'PENDING'
+          },
+          data: {
             status: 'CANCELLED',
             paymentStatus: 'REFUNDED'
           }
-        }),
-        prisma.wallet.update({
-          where: { id: wallet.id },
-          data: {
-            balance: { increment: order.totalPrice }
-          }
-        }),
-        prisma.transaction.create({
-          data: {
-            walletId: wallet.id,
-            type: 'REFUND',
-            amount: order.totalPrice,
-            status: 'COMPLETED',
-            reference: `REF-${order.reference}`,
-            description: `Refund for cancelled order ${order.reference}`
-          }
-        })
-      ]);
+        });
+
+        if (claimed.count === 0) {
+          return false;
+        }
+
+        if (Number.isFinite(order.totalPrice) && order.totalPrice > 0) {
+          await tx.wallet.update({
+            where: { id: wallet.id },
+            data: {
+              balance: { increment: order.totalPrice }
+            }
+          });
+          await tx.transaction.create({
+            data: {
+              walletId: wallet.id,
+              type: 'REFUND',
+              amount: order.totalPrice,
+              status: 'COMPLETED',
+              reference: `REF-${order.reference}`,
+              description: `Refund for cancelled order ${order.reference}`
+            }
+          });
+        }
+
+        return true;
+      });
+
+      if (!cancelled) {
+        return res.status(409).json({ error: 'Order can no longer be cancelled' });
+      }
 
       res.json({ message: 'Order cancelled and refunded' });
     } catch (error) {

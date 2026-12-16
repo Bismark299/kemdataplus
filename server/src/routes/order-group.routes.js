@@ -357,14 +357,26 @@ router.post('/:id/release', authenticate, async (req, res, next) => {
       return res.status(400).json({ error: `Order is not on hold. Current status: ${orderGroup.status}`, code: 'INVALID_STATUS' });
     }
 
-    await prisma.orderGroup.update({
-      where: { id: orderGroup.id },
-      data: { status: 'PENDING', summaryStatus: 'PENDING' }
+    const claimed = await prisma.$transaction(async (tx) => {
+      const updatedGroup = await tx.orderGroup.updateMany({
+        where: { id: orderGroup.id, userId, status: 'DUPLICATE_HOLD' },
+        data: { status: 'PENDING', summaryStatus: 'PENDING' }
+      });
+      if (updatedGroup.count === 0) return false;
+
+      await tx.orderItem.updateMany({
+        where: { orderGroupId: orderGroup.id, status: 'DUPLICATE_HOLD' },
+        data: { status: 'PENDING' }
+      });
+      return true;
     });
-    await prisma.orderItem.updateMany({
-      where: { orderGroupId: orderGroup.id },
-      data: { status: 'PENDING' }
-    });
+
+    if (!claimed) {
+      return res.status(409).json({
+        error: 'Order is no longer on hold',
+        code: 'INVALID_STATUS'
+      });
+    }
 
     console.log(`[Agent] Released DUPLICATE_HOLD order ${orderGroup.displayId} by owner ${req.user.email}`);
 
@@ -413,8 +425,30 @@ router.post('/:id/reject', authenticate, async (req, res, next) => {
       return res.status(400).json({ error: `Order is not on hold. Current status: ${orderGroup.status}`, code: 'INVALID_STATUS' });
     }
 
+    // Atomically transition DUPLICATE_HOLD -> CANCELLED before issuing any refund
+    const claimed = await prisma.$transaction(async (tx) => {
+      const updatedGroup = await tx.orderGroup.updateMany({
+        where: { id: orderGroup.id, userId, status: 'DUPLICATE_HOLD' },
+        data: { status: 'CANCELLED', summaryStatus: 'CANCELLED' }
+      });
+      if (updatedGroup.count === 0) return false;
+
+      await tx.orderItem.updateMany({
+        where: { orderGroupId: orderGroup.id, status: 'DUPLICATE_HOLD' },
+        data: { status: 'CANCELLED' }
+      });
+      return true;
+    });
+
+    if (!claimed) {
+      return res.status(409).json({
+        error: 'Order is no longer on hold',
+        code: 'INVALID_STATUS'
+      });
+    }
+
     let refunded = false;
-    if (orderGroup.walletDeducted) {
+    if (orderGroup.walletDeducted && Number.isFinite(orderGroup.totalAmount) && orderGroup.totalAmount > 0) {
       try {
         await walletService.creditWallet(
           orderGroup.userId,
@@ -432,15 +466,6 @@ router.post('/:id/reject', authenticate, async (req, res, next) => {
         }
       }
     }
-
-    await prisma.orderGroup.update({
-      where: { id: orderGroup.id },
-      data: { status: 'CANCELLED', summaryStatus: 'CANCELLED' }
-    });
-    await prisma.orderItem.updateMany({
-      where: { orderGroupId: orderGroup.id },
-      data: { status: 'CANCELLED' }
-    });
 
     console.log(`[Agent] Cancelled DUPLICATE_HOLD order ${orderGroup.displayId} by owner ${req.user.email}`);
 

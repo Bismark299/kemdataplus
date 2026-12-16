@@ -308,7 +308,9 @@ const walletController = {
           return res.status(403).json({ error: 'Admin access required for fund/debit operations' });
         }
 
-        if (!amount || amount <= 0) {
+        const adminAmount = typeof amount === 'number' ? amount : Number(amount);
+        const roundedAdminAmount = Math.round(adminAmount * 100) / 100;
+        if (!Number.isFinite(adminAmount) || roundedAdminAmount <= 0) {
           return res.status(400).json({ error: 'Valid amount is required' });
         }
 
@@ -321,11 +323,11 @@ const walletController = {
           return res.status(404).json({ error: 'User wallet not found' });
         }
 
-        if (type === 'debit' && targetWallet.balance < amount) {
+        if (type === 'debit' && targetWallet.balance < roundedAdminAmount) {
           return res.status(400).json({ 
             error: 'Insufficient balance for debit',
             available: targetWallet.balance,
-            requested: amount
+            requested: roundedAdminAmount
           });
         }
 
@@ -338,15 +340,15 @@ const walletController = {
             where: { id: targetWallet.id },
             data: { 
               balance: type === 'credit' 
-                ? { increment: amount } 
-                : { decrement: amount } 
+                ? { increment: roundedAdminAmount } 
+                : { decrement: roundedAdminAmount } 
             }
           }),
           prisma.transaction.create({
             data: {
               walletId: targetWallet.id,
               type: type === 'credit' ? 'DEPOSIT' : 'WITHDRAWAL',
-              amount: type === 'credit' ? amount : -amount,
+              amount: type === 'credit' ? roundedAdminAmount : -roundedAdminAmount,
               status: 'COMPLETED',
               reference,
               description: note || description || (type === 'credit' ? 'Admin credit' : 'Admin debit')
@@ -357,7 +359,7 @@ const walletController = {
         return res.json({
           message: `Wallet ${type === 'credit' ? 'credited' : 'debited'} successfully`,
           reference,
-          amount,
+          amount: roundedAdminAmount,
           type,
           newBalance: updatedWallet.balance,
           user: targetWallet.user.name
@@ -365,8 +367,14 @@ const walletController = {
       }
 
       // Regular user-to-user transfer flow
-      if (amount <= 0) {
+      const rawTransferAmount = typeof amount === 'number' ? amount : Number(amount);
+      const transferAmount = Math.round(rawTransferAmount * 100) / 100;
+      if (!Number.isFinite(rawTransferAmount) || transferAmount <= 0) {
         return res.status(400).json({ error: 'Invalid amount' });
+      }
+
+      if (!recipientEmail || typeof recipientEmail !== 'string') {
+        return res.status(400).json({ error: 'Recipient email is required' });
       }
 
       const recipient = await prisma.user.findUnique({
@@ -378,36 +386,42 @@ const walletController = {
         return res.status(404).json({ error: 'Recipient not found' });
       }
 
+      if (recipient.id === req.user.id) {
+        return res.status(400).json({ error: 'Cannot transfer to your own account' });
+      }
+
       const reference = `TRF-${uuidv4().slice(0, 8).toUpperCase()}`;
 
-      // Execute transfer with balance check INSIDE transaction to prevent race condition
+      // Execute transfer atomically with frozen-wallet and balance guards
       await prisma.$transaction(async (tx) => {
-        // Check sender balance INSIDE transaction (prevents race condition)
         const senderWallet = await tx.wallet.findUnique({
           where: { userId: req.user.id }
         });
 
-        if (!senderWallet || senderWallet.balance < amount) {
+        if (!senderWallet) {
+          throw new Error('WALLET_NOT_FOUND');
+        }
+
+        if (senderWallet.isFrozen) {
+          throw new Error('WALLET_FROZEN');
+        }
+
+        const deducted = await tx.$executeRaw`UPDATE "wallets" SET balance = GREATEST(0, ROUND((balance - ${transferAmount})::numeric, 10)), "updatedAt" = NOW() WHERE id = ${senderWallet.id} AND "isFrozen" = false AND balance >= ${transferAmount}`;
+        if (deducted === 0) {
           throw new Error('INSUFFICIENT_BALANCE');
         }
 
-        //
-        // Deduct from sender
-        await tx.wallet.update({
-          where: { id: senderWallet.id },
-          data: { balance: { decrement: amount } }
-        });
         // Add to recipient
         await tx.wallet.update({
           where: { id: recipient.wallet.id },
-          data: { balance: { increment: amount } }
+          data: { balance: { increment: transferAmount } }
         });
         // Record sender transaction
         await tx.transaction.create({
           data: {
             walletId: senderWallet.id,
             type: 'TRANSFER_OUT',
-            amount: -amount,
+            amount: -transferAmount,
             status: 'COMPLETED',
             reference,
             description: description || `Transfer to ${recipientEmail}`
@@ -418,7 +432,7 @@ const walletController = {
           data: {
             walletId: recipient.wallet.id,
             type: 'TRANSFER_IN',
-            amount,
+            amount: transferAmount,
             status: 'COMPLETED',
             reference,
             description: `Transfer from ${req.user.email}`
@@ -431,6 +445,15 @@ const walletController = {
         reference
       });
     } catch (error) {
+      if (error.message === 'WALLET_FROZEN') {
+        return res.status(403).json({ error: 'Your wallet is frozen. Please contact support.', code: 'WALLET_FROZEN' });
+      }
+      if (error.message === 'INSUFFICIENT_BALANCE') {
+        return res.status(400).json({ error: 'Insufficient wallet balance', code: 'INSUFFICIENT_BALANCE' });
+      }
+      if (error.message === 'WALLET_NOT_FOUND') {
+        return res.status(404).json({ error: 'Wallet not found', code: 'WALLET_NOT_FOUND' });
+      }
       next(error);
     }
   },
