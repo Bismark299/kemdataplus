@@ -319,10 +319,17 @@ const storefrontService = {
       throw new Error('No price available for this bundle');
     }
 
-    // Validate selling price (must be >= cost price)
-    let sellingPrice = options.sellingPrice ? parseFloat(options.sellingPrice) : null;
-    if (sellingPrice !== null && sellingPrice < ownerCostPrice) {
-      throw new Error(`Selling price (${sellingPrice}) cannot be less than your cost price (${ownerCostPrice})`);
+    // Validate selling price (must be a finite number >= cost price)
+    let sellingPrice = null;
+    if (options.sellingPrice !== undefined && options.sellingPrice !== null && options.sellingPrice !== '') {
+      const parsed = typeof options.sellingPrice === 'number' ? options.sellingPrice : Number(options.sellingPrice);
+      if (!Number.isFinite(parsed) || parsed <= 0) {
+        throw new Error('Valid selling price is required');
+      }
+      sellingPrice = Math.round(parsed * 100) / 100;
+      if (sellingPrice < ownerCostPrice) {
+        throw new Error(`Selling price (${sellingPrice}) cannot be less than your cost price (${ownerCostPrice})`);
+      }
     }
 
     const product = await prisma.storefrontProduct.create({
@@ -362,9 +369,13 @@ const storefrontService = {
       throw new Error('Product not found or not authorized');
     }
 
-    // If updating selling price, validate it's >= cost
+    // If updating selling price, validate it's a finite number >= cost
     if (updates.sellingPrice !== undefined) {
-      const sellingPrice = parseFloat(updates.sellingPrice);
+      const parsed = typeof updates.sellingPrice === 'number' ? updates.sellingPrice : Number(updates.sellingPrice);
+      if (!Number.isFinite(parsed) || parsed <= 0) {
+        throw new Error('Valid selling price is required');
+      }
+      const sellingPrice = Math.round(parsed * 100) / 100;
       if (sellingPrice < product.priceSnapshot) {
         throw new Error(`Selling price cannot be less than your cost price (GHS ${product.priceSnapshot})`);
       }

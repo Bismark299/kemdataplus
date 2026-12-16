@@ -730,10 +730,16 @@ const profitPayoutService = {
       throw new Error('Can only cancel pending requests');
     }
 
-    return prisma.agentPayout.update({
-      where: { id: payoutId },
+    const updated = await prisma.agentPayout.updateMany({
+      where: { id: payoutId, userId, status: 'PENDING' },
       data: { status: 'REJECTED', reviewNotes: 'Cancelled by user' }
     });
+
+    if (updated.count === 0) {
+      throw new Error('Can only cancel pending requests');
+    }
+
+    return prisma.agentPayout.findUnique({ where: { id: payoutId } });
   },
 
   // ============================================================

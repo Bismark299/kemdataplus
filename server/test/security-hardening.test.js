@@ -337,3 +337,59 @@ test('paystack verifyWebhookSignature rejects missing, wrong-length, and mismatc
   }
 });
 
+test('profitPayoutService.cancelWithdrawal fails cleanly when concurrent approval claims PENDING status', async () => {
+  const profitPayoutService = require('../src/services/profit-payout.service');
+  const originalFind = prisma.agentPayout.findUnique;
+  const originalUpdateMany = prisma.agentPayout.updateMany;
+
+  prisma.agentPayout.findUnique = async () => ({ id: 'payout-1', userId: 'user-1', status: 'PENDING' });
+  prisma.agentPayout.updateMany = async () => ({ count: 0 });
+
+  try {
+    await assert.rejects(
+      () => profitPayoutService.cancelWithdrawal('user-1', 'payout-1'),
+      /Can only cancel pending requests/
+    );
+  } finally {
+    prisma.agentPayout.findUnique = originalFind;
+    prisma.agentPayout.updateMany = originalUpdateMany;
+  }
+});
+
+test('authController.resetPassword enforces strong password policy and updates passwordChangedAt', async () => {
+  const authController = require('../src/controllers/auth.controller');
+  const originalFindFirst = prisma.user.findFirst;
+  const originalUpdate = prisma.user.update;
+  let capturedUpdate = null;
+
+  prisma.user.findFirst = async () => ({ id: 'user-1', email: 'u@example.com' });
+  prisma.user.update = async ({ data }) => {
+    capturedUpdate = data;
+    return { id: 'user-1' };
+  };
+
+  try {
+    const weakRes = makeRes();
+    await authController.resetPassword(
+      { body: { token: 'abc', password: 'weak' } },
+      weakRes,
+      (err) => { throw err; }
+    );
+    assert.equal(weakRes.statusCode, 400);
+
+    const okRes = makeRes();
+    await authController.resetPassword(
+      { body: { token: 'abc', password: 'StrongPass1' } },
+      okRes,
+      (err) => { throw err; }
+    );
+    assert.equal(okRes.statusCode, 200);
+    assert.ok(capturedUpdate.passwordChangedAt instanceof Date);
+    assert.equal(capturedUpdate.resetToken, null);
+  } finally {
+    prisma.user.findFirst = originalFindFirst;
+    prisma.user.update = originalUpdate;
+  }
+});
+
+

@@ -289,12 +289,13 @@ const authController = {
         }
       });
 
-      // In production, send email with reset link
-      // For now, log the token (remove in production!)
+      // In production, send email with reset link (never log reset token/URL in production)
       const resetUrl = `${process.env.FRONTEND_URL || 'http://localhost:3000'}/pages/reset-password.html?token=${resetToken}`;
       
       console.log('Password reset requested for:', email);
-      console.log('Reset URL:', resetUrl);
+      if (!isProduction) {
+        console.log('Reset URL (dev only):', resetUrl);
+      }
 
       // TODO: Integrate email service (SendGrid, Mailgun, etc.)
       // await sendEmail({
@@ -353,8 +354,17 @@ const authController = {
         return res.status(400).json({ error: 'Token and password are required' });
       }
 
-      if (password.length < 6) {
-        return res.status(400).json({ error: 'Password must be at least 6 characters' });
+      if (password.length < 8) {
+        return res.status(400).json({ error: 'Password must be at least 8 characters' });
+      }
+      if (!/[A-Z]/.test(password)) {
+        return res.status(400).json({ error: 'Password must contain at least one uppercase letter' });
+      }
+      if (!/[a-z]/.test(password)) {
+        return res.status(400).json({ error: 'Password must contain at least one lowercase letter' });
+      }
+      if (!/[0-9]/.test(password)) {
+        return res.status(400).json({ error: 'Password must contain at least one number' });
       }
 
       const hashedToken = crypto.createHash('sha256').update(token).digest('hex');
@@ -373,11 +383,12 @@ const authController = {
       // Hash new password
       const hashedPassword = await bcrypt.hash(password, 12);
 
-      // Update password and clear reset token, failed attempts, and lock
+      // Update password, invalidate existing tokens, and clear reset token/lockout
       await prisma.user.update({
         where: { id: user.id },
         data: {
           password: hashedPassword,
+          passwordChangedAt: new Date(),
           resetToken: null,
           resetTokenExpiry: null,
           failedLoginAttempts: 0,
